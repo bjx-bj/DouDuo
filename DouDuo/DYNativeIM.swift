@@ -630,6 +630,7 @@ final class DYNativeIM {
                       seen.insert(c.id).inserted else { continue }
                 // 2 = 该会话随 init 下发的消息（可能多条、顺序不定）：取时间最新的一条
                 let msgs = (entry?[2] ?? []).compactMap { $0.data.flatMap(Self.message) }
+                DYAntiRecallStore.capture(c.id, msgs, visibleTo: selfUID)
                 let shown = msgs.filter { $0.visible(to: selfUID) }
                 if let last = shown.max(by: { $0.createdMS < $1.createdMS }) { c.last = last }
                 c.onlySystem = !shown.contains { !$0.isSystem }
@@ -670,6 +671,7 @@ final class DYNativeIM {
             + DYPB.field(4, 0) + DYPB.field(5, before) + DYPB.field(6, UInt64(limit))
         let body = try await call(.messages, payload)
         let list = (body[1] ?? []).compactMap { $0.data.flatMap(Self.message) }
+        DYAntiRecallStore.capture(c.id, list, visibleTo: selfUID)
         let next = body.int(2) ?? (list.map(\.index).min() ?? 0)
         return (list, (body.int(3) ?? 0) != 0, next)
     }

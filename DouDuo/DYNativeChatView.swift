@@ -74,7 +74,7 @@ final class DYNativeChatModel: ObservableObject {
             let t0 = Date()
             let page = try await DYNativeIM.shared.messagePage(c, before: 0, limit: 30)
             guard conversationID == id else { return }
-            merge(page.messages)
+            merge(page.messages, latest: true)
             for m in page.messages {
                 if case .unsupported(let awe) = m.body, Self.loggedTypes.insert("\(m.type)/\(awe)").inserted {
                     DYLiveModel.log("DDIMTYPE type=\(m.type) awe=\(awe) keys=\(m.json.keys.sorted().joined(separator: ","))")
@@ -100,7 +100,7 @@ final class DYNativeChatModel: ObservableObject {
         do {
             let page = try await DYNativeIM.shared.messagePage(c, before: oldestIndex, limit: 30)
             guard conversationID == id else { return }
-            merge(page.messages)
+            merge(page.messages, latest: false)
             let minIdx = page.messages.map(\.index).min() ?? 0
             hasMore = page.hasMore && minIdx > 0 && minIdx < oldestIndex
             if minIdx > 0 { oldestIndex = min(oldestIndex, minIdx) }
@@ -110,11 +110,12 @@ final class DYNativeChatModel: ObservableObject {
         }
     }
 
-    private func merge(_ incoming: [DYIMMessage]) {
+    private func merge(_ incoming: [DYIMMessage], latest: Bool) {
         guard !incoming.isEmpty else { return }
         let antiRecall = UserDefaults.standard.bool(forKey: "douduo_anti_recall_v1")
-        var saved = antiRecall ? DYAntiRecallStore.load(conversationID) : [:]
+        let saved = antiRecall ? DYAntiRecallStore.load(conversationID) : [:]
         var byID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        if !antiRecall { byID = byID.filter { !$0.value.locallyRecalled } }
         // 本地「发送中」占位：服务端出现同一人、同正文、时间相近（±2 分钟）的消息就替换掉
         for (k, local) in byID where local.serverID == 0 {
             if incoming.contains(where: { $0.serverID > 0 && $0.sender == local.sender && $0.text == local.text
@@ -124,7 +125,7 @@ final class DYNativeChatModel: ObservableObject {
         }
         for m in incoming {
             guard m.serverID > 0 else { continue }
-            if m.status == 1 {
+            if m.status == 1 || m.isSystem && saved[m.serverID] != nil {
                 if antiRecall, var original = saved[m.serverID] {
                     original.locallyRecalled = true
                     byID[m.id] = original
@@ -132,12 +133,18 @@ final class DYNativeChatModel: ObservableObject {
                 continue
             }
             guard m.visible(to: selfUID) else { byID[m.id] = nil; continue }
-            if antiRecall, !m.isSystem, saved[m.serverID] == nil {
-                saved[m.serverID] = m
-            }
             byID[m.id] = m
         }
-        if antiRecall { DYAntiRecallStore.save(conversationID, saved) }
+        // 最新页内原先见过、这次却不再下发的消息，用本机快照补回。
+        // 不把翻页范围外的旧消息误判为撤回。
+        if antiRecall, latest, let floor = incoming.map(\.index).filter({ $0 > 0 }).min() {
+            let returned = Set(incoming.map(\.serverID))
+            for old in saved.values where old.index >= floor && !returned.contains(old.serverID) {
+                var retained = old
+                retained.locallyRecalled = true
+                byID[retained.id] = retained
+            }
+        }
         let next = byID.values.sorted { ($0.createdMS, $0.index) < ($1.createdMS, $1.index) }
         if next != messages {
             messages = next
@@ -223,6 +230,18 @@ enum DYAntiRecallStore {
             m.secSender = item.sec; m.index = item.index; m.clientID = item.client
             return (item.id, m)
         })
+    }
+    static func capture(_ id: String, _ incoming: [DYIMMessage], visibleTo selfUID: UInt64) {
+        guard UserDefaults.standard.bool(forKey: "douduo_anti_recall_v1") else { return }
+        var saved = load(id)
+        var changed = false
+        for m in incoming where m.serverID > 0 && !m.isSystem && m.visible(to: selfUID) {
+            if saved[m.serverID] == nil {
+                saved[m.serverID] = m
+                changed = true
+            }
+        }
+        if changed { save(id, saved) }
     }
     static func save(_ id: String, _ messages: [UInt64: DYIMMessage]) {
         let items = messages.values.sorted { $0.createdMS > $1.createdMS }.prefix(1000).map {
