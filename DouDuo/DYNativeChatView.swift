@@ -125,7 +125,7 @@ final class DYNativeChatModel: ObservableObject {
         }
         for m in incoming {
             guard m.serverID > 0 else { continue }
-            if m.status == 1 || m.isSystem && saved[m.serverID] != nil {
+            if m.status == 1 || saved[m.serverID] != nil && (!m.visible(to: selfUID) || m.isSystem) {
                 if antiRecall, var original = saved[m.serverID] {
                     original.locallyRecalled = true
                     byID[m.id] = original
