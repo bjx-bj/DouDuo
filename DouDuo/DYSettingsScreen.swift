@@ -23,6 +23,7 @@ struct DYSettingsScreen: View {
     @AppStorage("douyin_danmaku_v1") private var danmakuEnabled = true
     @AppStorage(DYDanmakuPolicy.densityKey) private var density = DYDanmakuPolicy.Density.standard.rawValue
     @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
+    @AppStorage("douduo_anti_recall_v1") private var antiRecall = false
     @AppStorage("douyin_wide_landscape_v1") private var landscapeOnly = false
     @AppStorage("douyin_portrait_mix_v1") private var portraitMix = false
     @AppStorage(DYVideoQuality.wifiKey) private var wifiQuality = DYVideoQuality.auto.rawValue
@@ -145,6 +146,25 @@ struct DYSettingsScreen: View {
                         Toggle("应用内私信通知", isOn: $dmNotifications).labelsHidden().tint(accent)
                             .accessibilityIdentifier("settings.dm.notify")
                     }
+                    NavigationLink {
+                        Form {
+                            Toggle("防撤回", isOn: $antiRecall)
+                                .accessibilityIdentifier("settings.dm.antiRecall")
+                            Text("开启后保存此设备获取到的私信。若同一消息随后被服务端标记为不可见，聊天中显示本机留存的原内容。开启前或尚未获取的消息无法恢复。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .navigationTitle("防撤回")
+                    } label: {
+                        DDSettingRow(icon: "arrow.uturn.backward.circle.fill", tint: .purple,
+                                     title: "防撤回", subtitle: antiRecall ? "已开启" : "已关闭") { EmptyView() }
+                    }
+                    .accessibilityIdentifier("settings.dm.antiRecall.page")
+                    NavigationLink {
+                        DYChatStatisticsScreen()
+                    } label: {
+                        DDSettingRow(icon: "chart.bar.xaxis", tint: .teal, title: "聊天记录统计与导出") { EmptyView() }
+                    }
+                    .accessibilityIdentifier("settings.dm.statistics")
                 } header: { Text("私信") }
 
                 Section {

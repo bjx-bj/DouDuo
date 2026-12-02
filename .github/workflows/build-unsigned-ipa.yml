@@ -1,0 +1,32 @@
+name: Build unsigned IPA
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Xcode
+        run: xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Fetch VLCKit
+        run: sh scripts/fetch-vlckit.sh
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build for iPhoneOS
+        run: |
+          xcodebuild -project DouDuo.xcodeproj -scheme DouDuo -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA
+        run: python3 scripts/package_unsigned.py build/DerivedData/Build/Products/Release-iphoneos/DouDuo.app dist
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: DouDuo-2.0.5-features-unsigned-ipa
+          path: dist/*
+          if-no-files-found: error

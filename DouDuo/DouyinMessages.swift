@@ -182,6 +182,10 @@ final class DYMessageCache: ObservableObject {
         for f in (try? fm.contentsOfDirectory(atPath: chats.path)) ?? [] where f.hasPrefix(prefix) {
             try? fm.removeItem(at: chats.appendingPathComponent(f))
         }
+        let recalled = support.appendingPathComponent("anti-recall", isDirectory: true)
+        for f in (try? fm.contentsOfDirectory(atPath: recalled.path)) ?? [] where f.hasPrefix(prefix) {
+            try? fm.removeItem(at: recalled.appendingPathComponent(f))
+        }
         try? fm.removeItem(at: caches.appendingPathComponent("im-users.json"))
         try? fm.removeItem(at: caches.appendingPathComponent("native-chat-img", isDirectory: true))
         try? fm.removeItem(at: caches.appendingPathComponent("dd-chat-images", isDirectory: true))

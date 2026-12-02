@@ -128,6 +128,7 @@ struct DYIMMessage: Equatable, Identifiable {
     var index: UInt64 = 0           // index_in_conversation（翻页游标）
     var status: Int = 0             // 12 status
     var clientID: String = ""       // ext s:client_message_id
+    var locallyRecalled = false // 本机在撤回前保存过的原始消息
     var ext: [String: String] = [:]
     /// 系统提示（SYSTEM=1 / SYSTEM_COMPAT=1006 / 服务端下发）：如「对方回复或关注你之前，只能发送一条文字消息」
     var isSystem: Bool { type == 1 || type == 1006 || ext["a:is_server"] == "true" }

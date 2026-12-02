@@ -112,6 +112,8 @@ final class DYNativeChatModel: ObservableObject {
 
     private func merge(_ incoming: [DYIMMessage]) {
         guard !incoming.isEmpty else { return }
+        let antiRecall = UserDefaults.standard.bool(forKey: "douduo_anti_recall_v1")
+        var saved = antiRecall ? DYAntiRecallStore.load(conversationID) : [:]
         var byID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         // 本地「发送中」占位：服务端出现同一人、同正文、时间相近（±2 分钟）的消息就替换掉
         for (k, local) in byID where local.serverID == 0 {
@@ -120,12 +122,27 @@ final class DYNativeChatModel: ObservableObject {
                 byID[k] = nil
             }
         }
-        for m in incoming where m.visible(to: selfUID) { byID[m.id] = m }
+        for m in incoming {
+            guard m.serverID > 0 else { continue }
+            if m.status == 1 {
+                if antiRecall, var original = saved[m.serverID] {
+                    original.locallyRecalled = true
+                    byID[m.id] = original
+                } else { byID[m.id] = nil }
+                continue
+            }
+            guard m.visible(to: selfUID) else { byID[m.id] = nil; continue }
+            if antiRecall, !m.isSystem, saved[m.serverID] == nil {
+                saved[m.serverID] = m
+            }
+            byID[m.id] = m
+        }
+        if antiRecall { DYAntiRecallStore.save(conversationID, saved) }
         let next = byID.values.sorted { ($0.createdMS, $0.index) < ($1.createdMS, $1.index) }
         if next != messages {
             messages = next
             revision += 1
-            DYNativeChatStore.save(conversationID, Array(next.suffix(60)))
+            DYNativeChatStore.save(conversationID, Array(next.suffix(60)).filter { !$0.locallyRecalled })
         }
     }
 
@@ -179,6 +196,44 @@ enum DYNativeChatStore {
     static func save(_ id: String, _ list: [DYIMMessage]) {
         let items = list.filter { $0.serverID > 0 }.map { Item(s: $0.serverID, t: $0.type, u: $0.sender, c: $0.createdMS, b: $0.content, sec: $0.secSender, i: $0.index, cid: $0.clientID) }
         if let d = try? JSONEncoder().encode(items) { try? d.write(to: url(id), options: .atomic) }
+    }
+}
+
+/// 仅在用户开启防撤回后留存已经实际获取到的消息；按账号和会话隔离。
+@MainActor
+enum DYAntiRecallStore {
+    private struct Item: Codable {
+        let id: UInt64; let type: Int; let sender: UInt64; let created: UInt64
+        let content: String; let sec: String; let index: UInt64; let client: String
+    }
+    private static func url(_ id: String) -> URL {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("anti-recall", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let scope = DYMessageCache.shared.accountScope.isEmpty ? "anon" : DYMessageCache.shared.accountScope
+        let safe = (scope + "_" + id).replacingOccurrences(of: "[^A-Za-z0-9_]", with: "_", options: .regularExpression)
+        return root.appendingPathComponent(safe + ".json")
+    }
+    static func load(_ id: String) -> [UInt64: DYIMMessage] {
+        guard let data = try? Data(contentsOf: url(id)),
+              let items = try? JSONDecoder().decode([Item].self, from: data) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: items.map { item in
+            var m = DYIMMessage(serverID: item.id, type: item.type, sender: item.sender,
+                                createdMS: item.created, content: item.content)
+            m.secSender = item.sec; m.index = item.index; m.clientID = item.client
+            return (item.id, m)
+        })
+    }
+    static func save(_ id: String, _ messages: [UInt64: DYIMMessage]) {
+        let items = messages.values.sorted { $0.createdMS > $1.createdMS }.prefix(1000).map {
+            Item(id: $0.serverID, type: $0.type, sender: $0.sender, created: $0.createdMS,
+                 content: $0.content, sec: $0.secSender, index: $0.index, client: $0.clientID)
+        }
+        let destination = url(id)
+        guard let data = try? JSONEncoder().encode(items),
+              (try? data.write(to: destination, options: .atomic)) != nil else { return }
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                               ofItemAtPath: destination.path)
     }
 }
 
@@ -268,8 +323,14 @@ struct DYNativeChatView: View {
         } else {
             HStack(alignment: .top, spacing: 8) {
                 if mine { Spacer(minLength: 48) } else { avatar(for: m) }
-                content(m, mine: mine)
-                    .opacity(m.status == -1 ? 0.6 : 1)
+                VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                    if m.locallyRecalled {
+                        Text("已撤回 · 本机留存")
+                            .font(.caption2).foregroundStyle(.orange)
+                    }
+                    content(m, mine: mine)
+                        .opacity(m.status == -1 ? 0.6 : 1)
+                }
                 if mine { avatarMine } else { Spacer(minLength: 48) }
             }
         }
